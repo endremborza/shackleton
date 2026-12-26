@@ -30,6 +30,8 @@ class UnknownKeyError(ValueError):
     """A record has a key its ``RecordWriter``'s schema does not name."""
 
 
+RecordSchema = Mapping[str, pl.DataType | type[pl.DataType]]
+
 _PATH_LOCKS: dict[str, threading.Lock] = {}
 _LOCKS_LOCK = threading.Lock()
 
@@ -253,7 +255,7 @@ class TableRepo:
     def get_extending_record_writer(
         self,
         batch_size: int = 1_000_000,
-        schema: Mapping[str, pl.DataType] | None = None,
+        schema: RecordSchema | None = None,
     ) -> "RecordWriter":
         """Writer that batches dicts and flushes via ``extend``."""
         return RecordWriter(self, batch_size, schema=schema)
@@ -261,7 +263,7 @@ class TableRepo:
     def get_replacing_record_writer(
         self,
         batch_size: int = 1_000_000,
-        schema: Mapping[str, pl.DataType] | None = None,
+        schema: RecordSchema | None = None,
     ) -> "RecordWriter":
         """Writer that batches dicts and flushes via ``replace_records``."""
         return RecordWriter(self, batch_size, TableRepo.replace_records, schema)
@@ -562,14 +564,15 @@ class RecordWriter:
         batch_size: Flush when this many records have been accumulated.
         writer_fn: ``TableRepo`` method to call on flush. Defaults to ``extend``.
         schema: Column dtypes each batch is built with, a key a record lacks
-            as null; a key outside it raises ``UnknownKeyError``. Without it,
-            dtypes are inferred from each batch's first rows.
+            as null; a record with a key outside it raises ``UnknownKeyError``
+            as it is added, and a value that does not fit its dtype fails the
+            flush. Without it, dtypes are inferred from each batch's first rows.
     """
 
     trepo: TableRepo
     batch_size: int = 1_000_000
     writer_fn: Callable | None = None
-    schema: Mapping[str, pl.DataType] | None = None
+    schema: RecordSchema | None = None
 
     def __post_init__(self):
         if self.writer_fn is None:
@@ -583,6 +586,9 @@ class RecordWriter:
         self.close()
 
     def add_to_batch(self, record: dict) -> None:
+        if self.schema is not None and not record.keys() <= self.schema.keys():
+            unknown = sorted(map(str, record.keys() - self.schema.keys()))
+            raise UnknownKeyError(f"keys outside the schema: {unknown}")
         self._batch.append(record)
         if len(self._batch) >= self.batch_size:
             self._flush()
@@ -592,12 +598,15 @@ class RecordWriter:
             self._flush()
 
     def _flush(self) -> None:
-        if self.schema is not None:
-            unknown = set().union(*self._batch) - self.schema.keys()
-            if unknown:
-                raise UnknownKeyError(f"keys outside the schema: {sorted(unknown)}")
-        self.writer_fn(self.trepo, pl.DataFrame(self._batch, schema=self.schema))
+        self.writer_fn(self.trepo, self._frame())
         self._batch = []
+
+    def _frame(self) -> pl.DataFrame:
+        if self.schema is None:
+            return pl.DataFrame(self._batch)
+        # by column: built from rows, a value that does not fit is cast or nulled
+        columns = {key: [r.get(key) for r in self._batch] for key in self.schema}
+        return pl.DataFrame(columns, schema=self.schema)
 
 
 @dataclass

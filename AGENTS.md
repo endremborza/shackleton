@@ -8,10 +8,10 @@ The whole library is one module.
 
 - `shackleton/core.py` — everything:
   - `TableRepo` — the store. Public surface: writes (`extend`, `replace_records`, `replace_all`, `replace_partition`, `purge`, `purge_partition`, `rehash`), reads (`get_full_lf/df`, `get_partition_lf/df`, `paths`/`lfs`/`dfs`/`n_files`), batch writers, `map_partitions`, `compact`.
-  - `HashPartitioner` — hashes a column into N zero-padded buckets via polars' `Series.hash`; the computed key column is stripped before files are written.
+  - `HashPartitioner` — hashes a column into N zero-padded buckets via polars' `Expr.hash`; the computed key column is stripped before files are written.
   - `HashDriftError` — raised by `_verify_buckets` when sampled stored rows no longer hash to the bucket they live in.
   - `NullIdError` — raised by `_for_each_partition` when a written batch has nulls in an `id_col` column.
-  - `RecordWriter` / `DfBatchWriter` — context-manager batchers that flush to a repo via `extend` (default) or `replace_records`. A `RecordWriter` with a `schema` builds each batch with it (`pl.DataFrame(..., schema=)`, which would silently drop a key outside it, so `_flush` raises `UnknownKeyError` first); without one, polars infers each batch's dtypes.
+  - `RecordWriter` / `DfBatchWriter` — context-manager batchers that flush to a repo via `extend` (default) or `replace_records`. A `RecordWriter` with a `schema` builds each batch with it (column by column, since `pl.DataFrame(rows, schema=)` casts or nulls a value that does not fit and drops a key outside the schema; `add_to_batch` raises `UnknownKeyError` for such a record); without one, polars infers each batch's dtypes.
   - `_dir_lock` — combined in-process `threading.Lock` + `fcntl.flock` on a `.lock` sidecar, so concurrent writers in separate processes also serialise.
 - `shackleton/__init__.py` — re-exports the public types, the `TableShack = TableRepo` backward-compat alias, and `__version__`.
 - `bench.py` — single-core throughput harness behind PERF.md (`uv run bench.py`); PERF.md names its scenario-size constants.

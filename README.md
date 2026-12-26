@@ -185,7 +185,7 @@ with repo.get_extending_record_writer(schema={"ts": pl.Datetime, "note": pl.Stri
         writer.add_to_batch({"ts": event.ts, "note": event.note})
 ```
 
-Without a schema, a dict batch's dtypes are inferred from its first rows, so a column whose first values are all null is stored as `Null`, and a later typed value for it then fails to merge. With one, each batch is built with exactly its dtypes, and a record with a key outside it raises `UnknownKeyError` instead of losing the value.
+Without a schema, a dict batch's dtypes are inferred from its first rows, so a column whose first values are all null is stored as `Null`, and a later typed value for it then fails to merge. With one, each batch is built with exactly its dtypes, and a record with a key outside it raises `UnknownKeyError` as it is added, instead of losing the key. A value that does not fit its dtype (`1.9` in an `Int64` column, a category outside an `Enum`) fails the flush with polars' error; an int in a float column fits.
 
 ---
 

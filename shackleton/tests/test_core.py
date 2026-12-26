@@ -320,6 +320,46 @@ def test_format_with_partitions(tmp_path, ipc):
     assert repo.get_full_df().shape[0] == 30
 
 
+@pytest.mark.parametrize(
+    ("dtype", "value"),
+    [(pl.Int64, 1.9), (pl.Int64, "15"), (pl.Enum(["a", "b"]), "c"), (pl.String, 5)],
+)
+def test_record_writer_schema_refuses_a_value_that_does_not_fit(tmp_path, dtype, value):
+    repo = TableRepo(tmp_path / "data")
+    writer = repo.get_extending_record_writer(schema={"v": dtype, "f": pl.Float64})
+    writer.add_to_batch({"v": value, "f": 1})
+    with pytest.raises((TypeError, pl.exceptions.PolarsError)):
+        writer.close()
+    assert repo.n_files == 0
+
+
+def test_record_writer_schema_takes_an_int_for_a_float(tmp_path):
+    repo = TableRepo(tmp_path / "data")
+    with repo.get_extending_record_writer(schema={"f": pl.Float64}) as writer:
+        writer.add_to_batch({"f": 1})
+    assert repo.get_full_df()["f"].to_list() == [1.0]
+
+
+@pytest.mark.parametrize("ipc", [False, True])
+def test_files_with_one_schema_read_as_written(tmp_path, ipc):
+    repo = TableRepo(tmp_path / "data", ipc=ipc, partition_cols=["p"])
+    df = pl.DataFrame({"p": ["a", "a", "b", "c"], "x": [1, 2, 3, 4]})
+    repo.extend(df)
+    assert repo.n_files == 3
+    assert repo.get_full_df().sort("x").equals(df)
+
+
+@pytest.mark.parametrize("ipc", [False, True])
+def test_files_with_different_columns_read_as_their_union(tmp_path, ipc):
+    repo = TableRepo(tmp_path / "data", ipc=ipc, partition_cols=["p"])
+    repo.extend(pl.DataFrame({"p": ["a"], "x": [1]}))
+    repo.extend(pl.DataFrame({"p": ["b"], "x": [2], "new": ["n"]}))
+    assert repo.get_full_df().sort("x").select("p", "x", "new").to_dicts() == [
+        {"p": "a", "x": 1, "new": None},
+        {"p": "b", "x": 2, "new": "n"},
+    ]
+
+
 # ---------------------------------------------------------------------------
 # Compression
 # ---------------------------------------------------------------------------
@@ -450,11 +490,11 @@ def test_record_writer_schema_types_every_batch(tmp_path):
 
 def test_record_writer_schema_refuses_unknown_keys(tmp_path):
     repo = TableRepo(tmp_path / "data")
-    writer = repo.get_extending_record_writer(schema={"i": pl.Int64})
-    writer.add_to_batch({"i": 0, "typo": 1})
-    with pytest.raises(UnknownKeyError, match="typo"):
-        writer.close()
-    assert repo.n_files == 0
+    with repo.get_extending_record_writer(schema={"i": pl.Int64}) as writer:
+        with pytest.raises(UnknownKeyError, match="typo"):
+            writer.add_to_batch({"i": 0, "typo": 1, 2: "not even a name"})
+        writer.add_to_batch({"i": 1})
+    assert repo.get_full_df()["i"].to_list() == [1]
 
 
 # ---------------------------------------------------------------------------
