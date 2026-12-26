@@ -330,17 +330,28 @@ class TableRepo:
     # --- internals ---
 
     def _concat_lf(self, paths: Iterable[Path]) -> pl.LazyFrame:
+        """One lazy frame over ``paths``. Files sharing one schema are a single
+        multi-file scan, whose I/O polars bounds; a concat of per-file scans runs
+        every file's reader at once. Files whose columns differ are concatenated
+        diagonally, giving the union of their columns."""
         paths = list(paths)
         if not paths:
             return pl.LazyFrame()
+        if len(paths) == 1:
+            return self._lazy_read(paths[0])
+        read_schema = pl.read_ipc_schema if self.ipc else pl.read_parquet_schema
+        first = read_schema(paths[0])
+        if all(read_schema(path) == first for path in paths[1:]):
+            return self._scan(paths)
         return pl.concat(map(self._lazy_read, paths), how="diagonal")
 
+    def _scan(self, source: Path | list[Path]) -> pl.LazyFrame:
+        if self.ipc:
+            return pl.scan_ipc(source)
+        return pl.scan_parquet(source, hive_partitioning=False)
+
     def _lazy_read(self, path: Path) -> pl.LazyFrame:
-        lf = (
-            pl.scan_ipc(path)
-            if self.ipc
-            else pl.scan_parquet(path, hive_partitioning=False)
-        )
+        lf = self._scan(path)
         # only single-file partitions stay sorted; the append path does not sort
         return (
             lf.set_sorted(self.id_cols) if self.id_cols and not self.max_records else lf
