@@ -46,7 +46,7 @@ Both ordered merges go through `_merge_sorted`, which gives each side the diagon
 - **`HashPartitioner` reads need the computed key**: pass `repo.partition_cols.key` → zero-padded bucket string to `get_partition_*`, not the original column.
 - **`HashPartitioner` hashing is not version-stable** across polars releases. Each repo instance checks up to `HASH_CHECK_DIRS` bucket dirs × `HASH_CHECK_ROWS` rows before its first bucket-addressed operation and raises `HashDriftError`; full reads skip the check since they are layout-agnostic. `rehash()` rebuilds the store in `<root>.rehash` and swaps it in, in memory and with no concurrent writers.
 - **Multi-file rewrites are not atomic as a set**: `replace_records` / `compact` with `max_records > 0` unlink the old parts before writing the new ones; each file is atomic, the partition is not.
-- **A lazy frame over several files is tied to their columns as it was built**: a write that adds or drops a column of one of them before the collect fails it (`SchemaError`), and building it opens every file's footer.
+- **A lazy frame over several files is tied to their columns as it was built**: a write that adds, drops or retypes a column of one of them before the collect fails it (polars' `ColumnNotFoundError` when a file lacks a column the frame expects, `SchemaError` when one holds a column outside the frame or of another dtype), and building it opens every file's footer.
 - **`dedup_cols` is incompatible with `max_records > 0`** (raises in `__post_init__`).
 - `get_full_lf()` over an empty store returns an empty `pl.LazyFrame()` with no schema — callers that need typed columns must handle the empty case.
 
