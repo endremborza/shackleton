@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
-from typing import Any, Callable, Iterable, TypeVar
+from typing import Any, Callable, Iterable, Mapping, TypeVar
 
 import polars as pl
 
@@ -24,6 +24,10 @@ class HashDriftError(Exception):
 
 class NullIdError(ValueError):
     """A written batch has nulls in an ``id_col`` column."""
+
+
+class UnknownKeyError(ValueError):
+    """A record has a key its ``RecordWriter``'s schema does not name."""
 
 
 _PATH_LOCKS: dict[str, threading.Lock] = {}
@@ -247,16 +251,20 @@ class TableRepo:
     # --- batch writers ---
 
     def get_extending_record_writer(
-        self, batch_size: int = 1_000_000
+        self,
+        batch_size: int = 1_000_000,
+        schema: Mapping[str, pl.DataType] | None = None,
     ) -> "RecordWriter":
         """Writer that batches dicts and flushes via ``extend``."""
-        return RecordWriter(self, batch_size)
+        return RecordWriter(self, batch_size, schema=schema)
 
     def get_replacing_record_writer(
-        self, batch_size: int = 1_000_000
+        self,
+        batch_size: int = 1_000_000,
+        schema: Mapping[str, pl.DataType] | None = None,
     ) -> "RecordWriter":
         """Writer that batches dicts and flushes via ``replace_records``."""
-        return RecordWriter(self, batch_size, TableRepo.replace_records)
+        return RecordWriter(self, batch_size, TableRepo.replace_records, schema)
 
     def get_extending_df_writer(self, batch_size: int = 1_000_000) -> "DfBatchWriter":
         """Writer that batches DataFrames and flushes via ``extend``."""
@@ -542,11 +550,15 @@ class RecordWriter:
         trepo: Target repository.
         batch_size: Flush when this many records have been accumulated.
         writer_fn: ``TableRepo`` method to call on flush. Defaults to ``extend``.
+        schema: Column dtypes each batch is built with, a key a record lacks
+            as null; a key outside it raises ``UnknownKeyError``. Without it,
+            dtypes are inferred from each batch's first rows.
     """
 
     trepo: TableRepo
     batch_size: int = 1_000_000
     writer_fn: Callable | None = None
+    schema: Mapping[str, pl.DataType] | None = None
 
     def __post_init__(self):
         if self.writer_fn is None:
@@ -569,7 +581,11 @@ class RecordWriter:
             self._flush()
 
     def _flush(self) -> None:
-        self.writer_fn(self.trepo, pl.DataFrame(self._batch))
+        if self.schema is not None:
+            unknown = set().union(*self._batch) - self.schema.keys()
+            if unknown:
+                raise UnknownKeyError(f"keys outside the schema: {sorted(unknown)}")
+        self.writer_fn(self.trepo, pl.DataFrame(self._batch, schema=self.schema))
         self._batch = []
 
 

@@ -7,6 +7,7 @@ from .core import (  # noqa: F401
     NullIdError,
     RecordWriter,
     TableRepo,
+    UnknownKeyError,
 )
 
 TableShack = TableRepo  # backward-compat alias

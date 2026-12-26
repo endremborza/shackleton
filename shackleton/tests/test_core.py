@@ -5,7 +5,13 @@ from base64 import b16encode
 import polars as pl
 import pytest
 
-from shackleton import HashDriftError, HashPartitioner, NullIdError, TableRepo
+from shackleton import (
+    HashDriftError,
+    HashPartitioner,
+    NullIdError,
+    TableRepo,
+    UnknownKeyError,
+)
 
 
 def make_df(n: int, seed: int = 0) -> pl.DataFrame:
@@ -428,6 +434,27 @@ def test_record_writer_context_manager_flushes(tmp_path):
         for i in range(5):
             writer.add_to_batch({"i": i})
     assert repo.get_full_df().shape[0] == 5
+
+
+def test_record_writer_schema_types_every_batch(tmp_path):
+    repo = TableRepo(tmp_path / "data")
+    schema = {"i": pl.Int64, "note": pl.String}
+    with repo.get_extending_record_writer(2, schema=schema) as writer:
+        for i in range(3):
+            writer.add_to_batch({"i": i, "note": None})
+        writer.add_to_batch({"i": 3, "note": "late"})
+    result = repo.get_full_df().sort("i")
+    assert result.schema == pl.Schema(schema)
+    assert result["note"].to_list() == [None, None, None, "late"]
+
+
+def test_record_writer_schema_refuses_unknown_keys(tmp_path):
+    repo = TableRepo(tmp_path / "data")
+    writer = repo.get_extending_record_writer(schema={"i": pl.Int64})
+    writer.add_to_batch({"i": 0, "typo": 1})
+    with pytest.raises(UnknownKeyError, match="typo"):
+        writer.close()
+    assert repo.n_files == 0
 
 
 # ---------------------------------------------------------------------------

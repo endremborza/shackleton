@@ -178,7 +178,14 @@ with repo.get_extending_df_writer(batch_size=500_000) as writer:
 with repo.get_replacing_record_writer(batch_size=10_000) as writer:
     for record in updates():
         writer.add_to_batch(record)
+
+# A schema types every batch alike — a key a record lacks is null
+with repo.get_extending_record_writer(schema={"ts": pl.Datetime, "note": pl.String}) as writer:
+    for event in event_stream():
+        writer.add_to_batch({"ts": event.ts, "note": event.note})
 ```
+
+Without a schema, a dict batch's dtypes are inferred from its first rows, so a column whose first values are all null is stored as `Null`, and a later typed value for it then fails to merge. With one, each batch is built with exactly its dtypes, and a record with a key outside it raises `UnknownKeyError` instead of losing the value.
 
 ---
 
