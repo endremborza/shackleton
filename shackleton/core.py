@@ -93,8 +93,9 @@ class TableRepo:
     """Persistent tabular store backed by Parquet or Arrow IPC files.
 
     Writes are partitioned by column(s) or hash bucket, with optional per-file
-    record limits. Thread-safe: concurrent extends are serialised per directory
-    via stdlib locks (polars I/O releases the GIL).
+    record limits. Writers are serialised per directory, across threads and
+    processes, by a ``threading`` lock and an ``fcntl`` lock on its ``.lock``
+    file, and every file lands by an atomic rename; readers take no lock.
 
     Args:
         root_path: Root directory for all data files.

@@ -8,7 +8,7 @@ Persistent tabular store backed by Parquet or Arrow IPC, built on [polars](https
 - **Sorted merge** — maintain sorted order on extend via `id_col`
 - **Lazy reads** — returns `pl.LazyFrame` so polars can push down predicates
 - **Schema evolution** — diagonal concat handles mismatched columns transparently
-- **Thread- and process-safe** — per-directory `threading` + `fcntl` locks; every file lands via an atomic rename
+- **Thread- and process-safe writes** — per-directory `threading` + `fcntl` locks serialise writers; every file lands via an atomic rename
 
 Single dependency: `polars`.
 
@@ -206,8 +206,7 @@ df = repo.get_full_df()
 
 ## Partition-level overwrite
 
-`replace_partition` atomically clears and rewrites only the partitions covered
-by the DataFrame. `purge_partition` deletes matching files without rewriting.
+`replace_partition` clears and rewrites only the partitions covered by the DataFrame. `purge_partition` deletes matching files without rewriting.
 
 ```python
 repo = TableRepo(Path("/tmp/events"), partition_cols=["date"])
