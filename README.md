@@ -8,7 +8,7 @@ Persistent tabular store backed by Parquet or Arrow IPC, built on [polars](https
 - **Sorted merge** — maintain sorted order on extend via `id_col`
 - **Lazy reads** — returns `pl.LazyFrame` so polars can push down predicates
 - **Schema evolution** — diagonal concat handles mismatched columns transparently
-- **Thread-safe** — per-directory stdlib locks; polars I/O releases the GIL
+- **Thread- and process-safe** — per-directory `threading` + `fcntl` locks; every file lands via an atomic rename
 
 Single dependency: `polars`.
 
