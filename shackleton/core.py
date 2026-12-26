@@ -335,15 +335,17 @@ class TableRepo:
         """One lazy frame over ``paths``. Files sharing one schema are a single
         multi-file scan, whose I/O polars bounds; a concat of per-file scans runs
         every file's reader at once. Files whose columns differ are concatenated
-        diagonally, giving the union of their columns."""
+        diagonally, giving the union of their columns. The schemas are read as
+        the frame is built, so a file whose columns change before it is
+        collected fails the collect."""
         paths = list(paths)
         if not paths:
             return pl.LazyFrame()
         if len(paths) == 1:
             return self._lazy_read(paths[0])
-        read_schema = pl.read_ipc_schema if self.ipc else pl.read_parquet_schema
-        first = read_schema(paths[0])
-        if all(read_schema(path) == first for path in paths[1:]):
+        schemas = (self._scan(path).collect_schema() for path in paths)
+        first = next(schemas)
+        if all(schema == first for schema in schemas):
             return self._scan(paths)
         return pl.concat(map(self._lazy_read, paths), how="diagonal")
 

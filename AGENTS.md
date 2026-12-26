@@ -19,7 +19,7 @@ The whole library is one module.
 
 ## Architecture in one sentence
 
-Every row write (`extend`, `replace_records`, `replace_partition`) goes through `_for_each_partition` — which rejects null ids, then groups rows into hive directories by column value or `HashPartitioner` bucket, passing a frame of one partition through whole (no gathered copy, sorted flags kept) — and dispatches to a per-directory handler (`_extend_dir` / `_replace_dir` / `_replace_partition_dir`) guarded by `_dir_lock`; `purge`, `purge_partition` and `compact` walk the partition directories directly; reads are a lazy `pl.concat(..., how="diagonal")` over globbed `*.parquet`/`*.arrow` files, so mismatched columns (schema evolution) and predicate pushdown both fall out of polars for free.
+Every row write (`extend`, `replace_records`, `replace_partition`) goes through `_for_each_partition` — which rejects null ids, then groups rows into hive directories by column value or `HashPartitioner` bucket, passing a frame of one partition through whole (no gathered copy, sorted flags kept) — and dispatches to a per-directory handler (`_extend_dir` / `_replace_dir` / `_replace_partition_dir`) guarded by `_dir_lock`; `purge`, `purge_partition` and `compact` walk the partition directories directly; reads glob `*.parquet`/`*.arrow` files into one lazy frame (`_concat_lf`): a single multi-file scan when every file has the same schema, read from each file as the frame is built, else a `pl.concat(..., how="diagonal")` of per-file scans, so mismatched columns (schema evolution) and predicate pushdown both fall out of polars for free.
 
 ## Merge semantics (the heart of it)
 
@@ -29,23 +29,24 @@ Both ordered merges go through `_merge_sorted`, which gives each side the diagon
 
 - **`extend`** → `_merge_extend`: with `id_col`, an ordered merge to stay sorted; otherwise diagonal concat. `dedup_cols` then drops duplicates (`keep="first"` + `maintain_order` when sorted, so the stored row wins; else `keep="any"`).
 - **`replace_records`** (upsert) → `_merge_replace`: the ordered merge, then a filter keeping the last row of each run of equal keys — the rows are sorted, so that equals `unique(keep="last")` without the hash table. Requires `id_col`.
-- **`max_records > 0`** → `_append_parts`: tops up the last file to the cap, then writes `file-<zero-padded-index>` parts, unsorted. So only single-file partitions are flagged `set_sorted` on read, and `replace_records` sorts the parts before merging; it and `compact` read-merge the whole partition and rewrite.
+- **`max_records > 0`** → `_append_parts`: tops up the last file to the cap, then writes `file-<zero-padded-index>` parts, unsorted. So only single-file partitions are flagged `set_sorted`, on a single-file read or the diagonal fallback, and `replace_records` sorts the parts before merging; it and `compact` read-merge the whole partition and rewrite.
 - **Writes** go through `_write`: a temp sibling then `os.replace`, so a file is never half-written. With `max_records` unset, a merge with stored data arrives as a LazyFrame and is sunk (streamed); the `max_records > 0` paths (`_append_parts`, `replace_records`, `compact`) collect first. Eager frames use `write_*`, which is faster for many small partition files.
 
 ## Conventions
 
-- Python ≥ 3.12, type hints everywhere; `uv` for envs, `ruff` for format (line length 88). polars is the only runtime dependency — keep it that way.
+- Python per `requires-python`, type hints everywhere; `uv` for envs, `ruff` for format. polars is the only runtime dependency — keep it that way.
 - Dataclasses for the store and writers; behaviour lives in small private `_`-prefixed methods, public methods stay thin.
 - Tests construct real repos under `tmp_path`; the one patch is `pl.Expr.hash` in `test_hash_drift_raises_until_rehash`, standing in for a polars upgrade.
 
 ## Known sharp edges
 
-- **Process locking is posix-only** (`fcntl`). The thread+file lock keys on the directory string, so the same path opened via different relative/symlinked spellings will not share a lock.
+- **Process locking is posix-only** (`fcntl`). The in-process lock keys on the directory string, so two spellings of one path (relative, symlinked) share only the file lock. Readers take no lock, `purge` takes none, and `replace_partition` is a purge then an extend.
 - **`extend` into a stored file and `replace_records` cost scale with the partition**, not the batch — both read-merge-rewrite it. An append-heavy store partitions so each partition stays small or is written once.
 - **A column stored with dtype `Null`** (first written from an all-null batch) makes every later write with a typed value for it fail, on all three write paths: the diagonal concat upcasts a `Null` column only when it comes second, and the stored side comes first. The reverse, a `Null` column in the batch, merges fine. A `RecordWriter` with a `schema` never writes one.
 - **`HashPartitioner` reads need the computed key**: pass `repo.partition_cols.key` → zero-padded bucket string to `get_partition_*`, not the original column.
-- **`HashPartitioner` hashing is not version-stable** (polars 2.0 changed it). Each repo instance checks up to `HASH_CHECK_DIRS` bucket dirs × `HASH_CHECK_ROWS` rows before its first bucket-addressed operation and raises `HashDriftError`; full reads skip the check since they are layout-agnostic. `rehash()` rebuilds the store in `<root>.rehash` and swaps it in, in memory and with no concurrent writers.
+- **`HashPartitioner` hashing is not version-stable** across polars releases. Each repo instance checks up to `HASH_CHECK_DIRS` bucket dirs × `HASH_CHECK_ROWS` rows before its first bucket-addressed operation and raises `HashDriftError`; full reads skip the check since they are layout-agnostic. `rehash()` rebuilds the store in `<root>.rehash` and swaps it in, in memory and with no concurrent writers.
 - **Multi-file rewrites are not atomic as a set**: `replace_records` / `compact` with `max_records > 0` unlink the old parts before writing the new ones; each file is atomic, the partition is not.
+- **A lazy frame over several files is tied to their columns as it was built**: a write that adds or drops a column of one of them before the collect fails it (`SchemaError`), and building it opens every file's footer.
 - **`dedup_cols` is incompatible with `max_records > 0`** (raises in `__post_init__`).
 - `get_full_lf()` over an empty store returns an empty `pl.LazyFrame()` with no schema — callers that need typed columns must handle the empty case.
 
