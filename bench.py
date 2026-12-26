@@ -19,6 +19,7 @@ N_CATEGORIES = 26
 N_BUCKETS = 64
 MAX_RECORDS = 10_000
 N_UPSERTS = 10_000
+N_FILES = 1_000
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -119,6 +120,16 @@ def bench_read_partition(df: pl.DataFrame, root: Path) -> None:
     )
 
 
+def bench_read_many_files(df: pl.DataFrame, root: Path) -> None:
+    repo = TableRepo(root / "read_many", partition_cols=["file"])
+    repo.extend(df.with_columns((pl.col("id") % N_FILES).alias("file")))
+    bench(
+        f"read full ({N_FILES:,} files, collect)",
+        lambda: repo.get_full_df(),
+        scale=len(df),
+    )
+
+
 def bench_replace_records(df: pl.DataFrame, root: Path) -> None:
     repo = TableRepo(root / "replace_rec", id_col="id")
     repo.extend(df)
@@ -172,6 +183,7 @@ def main() -> None:
         bench_read_full(df, root)
         bench_read_full_lazy(df, root)
         bench_read_partition(df, root)
+        bench_read_many_files(df, root)
         bench_ipc_read(df, root)
 
         print("\n--- Update ---")

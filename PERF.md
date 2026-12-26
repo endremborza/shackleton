@@ -24,6 +24,7 @@ All measured in rows/second.
 | Full read (collect) | ~127M rows/s |
 | Lazy read + filter | ~158M rows/s |
 | Single partition read | ~19M rows/s |
+| Full read over `N_FILES` files (collect) | ~15M rows/s |
 | IPC full read | ~122M rows/s |
 | Replace records (`N_UPSERTS` upserts) | ~248k rows/s |
 
