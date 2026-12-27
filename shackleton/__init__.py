@@ -12,4 +12,4 @@ from .core import (  # noqa: F401
 
 TableShack = TableRepo  # backward-compat alias
 
-__version__ = "2.1.0"
+__version__ = "2.2.0"

@@ -1,3 +1,13 @@
+## v2.2.0
+
+- Record writers take an optional `schema`: `RecordWriter`, `get_extending_record_writer` and `get_replacing_record_writer` build every batch with it, column by column, so an all-null first batch no longer stores a `Null` column that breaks later typed writes. A key a record lacks is null.
+- With a `schema`, `add_to_batch` raises the new `UnknownKeyError` (exported) as a record with a key outside it is added, and the rest of the batch still flushes. A value that does not fit its dtype raises at the flush with polars' error instead of being cast or nulled. An int in a float column still fits.
+- Reads over files that share one schema are now a single multi-file scan, which polars bounds for I/O. Files whose columns differ still read as the union of their columns.
+- A lazy frame over several files is tied to their columns as it was built: a schema-evolving write (one that adds, drops or retypes a column) before the collect fails it with `ColumnNotFoundError` or `SchemaError`.
+- The docs now say writers are serialised across threads and processes, and readers take no lock. `replace_partition` is no longer described as atomic: it is a purge followed by an extend.
+
+---
+
 ## v2.1.0
 
 - `id_col` merges now match columns by name instead of position, so a batch whose columns arrive reordered, or that adds or drops columns, merges correctly instead of merging wrong or failing.
